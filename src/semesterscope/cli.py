@@ -19,7 +19,8 @@ import json
 import sys
 
 from .models import Course, GradeBook, Semester
-from .planner import grade_sensitivity, marks_needed_in_final, plan_target, what_if
+from .planner import (grade_sensitivity, marks_needed_in_final, plan_target,
+                      repeat_advice, what_if)
 from .scales import BUILTIN_SCALES
 from .store import export_csv, import_csv, load, render_transcript, save
 
@@ -109,6 +110,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("sensitivity", help="courses one band from a CGPA gain")
     p.add_argument("book")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("repeat-advice",
+                       help="rank courses worth repeating by CGPA gain")
+    p.add_argument("book")
+    p.add_argument("--assume-marks", type=float, default=75,
+                   help="marks you expect on the repeat (default 75)")
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("transcript", help="printable transcript-style report")
@@ -272,6 +280,21 @@ def _run(args) -> int:
             f"{r['next_letter']} (+{r['cgpa_gain']:.3f} CGPA)"
             for r in rows) or "no course is one band below a gain"
         _emit(rows, args.json, text)
+        return 0
+
+    if args.cmd == "repeat-advice":
+        rows = repeat_advice(book, args.assume_marks)
+        lines = [f"Repeat rule: {book.repeat_rule}; assuming "
+                 f"{args.assume_marks:g} marks on the repeat"]
+        for r in rows:
+            flag = "worth it" if r["worth_it"] else "not worth it"
+            lines.append(
+                f"{r['code']} ({r['semester']}, {r['credits']:g} cr, "
+                f"now {r['current_letter']}): CGPA "
+                f"{r['cgpa_before']:.2f} -> {r['cgpa_after']:.2f} "
+                f"({r['cgpa_gain']:+.3f}) -- {flag}")
+        _emit(rows, args.json, "\n".join(lines) if rows
+              else "no counted courses to repeat")
         return 0
 
     if args.cmd == "transcript":

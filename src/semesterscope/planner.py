@@ -125,6 +125,39 @@ def what_if(book: GradeBook, semester_name: str,
             "credits_after": clone.totals()[1]}
 
 
+def repeat_advice(book: GradeBook, assume_marks: float) -> list[dict]:
+    """Which counted courses are worth repeating, ranked by CGPA gain.
+
+    Simulates repeating each counted course once and scoring
+    `assume_marks`, under the book's own repeat rule -- so the same
+    repeat is worth a lot under `latest`/`better` (the old attempt
+    drops out) and much less under `both` (it just dilutes).  Under
+    `latest` a repeat scored below the original attempt honestly
+    shows a negative gain: repeating can hurt."""
+    scale = book.scale
+    assumed = scale.from_marks(assume_marks)  # validates 0-100
+    base = book.cgpa()
+    if base is None:
+        return []
+    rows = []
+    for sem_name, course in book.counted_courses():
+        clone = GradeBook.from_dict(book.to_dict())
+        clone.semesters.append(Semester(
+            name="Repeat (simulated)",
+            courses=[Course(code=course.code, title=course.title,
+                            credits=course.credits, marks=assume_marks,
+                            repeat_of=course.code)]))
+        after = clone.cgpa()
+        rows.append({"semester": sem_name, "code": course.code,
+                     "credits": course.credits,
+                     "current_letter": course.resolved_letter(scale),
+                     "assumed_letter": assumed.letter,
+                     "cgpa_before": base, "cgpa_after": after,
+                     "cgpa_gain": after - base,
+                     "worth_it": after - base >= 0.01})
+    return sorted(rows, key=lambda r: -r["cgpa_gain"])
+
+
 def grade_sensitivity(book: GradeBook) -> list[dict]:
     """Which counted courses drag the CGPA most: CGPA gain if that one
     course had been one band higher. Sorted biggest gain first."""

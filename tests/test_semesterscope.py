@@ -9,7 +9,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from semesterscope.cli import main
 from semesterscope.models import Course, GradeBook, Semester
 from semesterscope.planner import (grade_sensitivity, marks_needed_in_final,
-                                   plan_target, semesters_needed, what_if)
+                                   plan_target, repeat_advice,
+                                   semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
 from semesterscope.store import (export_csv, import_csv, load,
                                  render_transcript, save)
@@ -301,6 +302,37 @@ class TestProgressAndSettings(unittest.TestCase):
             saved = load(path)
             self.assertEqual(saved.repeat_rule, "better")
             self.assertEqual(saved.degree_credits, 124)
+
+
+class TestRepeatAdvice(unittest.TestCase):
+    def book(self, rule):
+        return GradeBook(repeat_rule=rule, semesters=[
+            Semester("Semester 1", [Course("CS101", "Intro", 3, marks=88),
+                                    Course("MA101", "Calc", 3, marks=52)])])
+
+    def test_failed_course_ranks_first_under_latest(self):
+        rows = repeat_advice(self.book("latest"), assume_marks=75)
+        self.assertEqual(rows[0]["code"], "MA101")
+        self.assertTrue(rows[0]["worth_it"])
+        # Repeating the A course at 75 under 'latest' replaces the A:
+        self.assertLess(rows[-1]["cgpa_gain"], 0)
+
+    def test_better_rule_never_hurts(self):
+        rows = repeat_advice(self.book("better"), assume_marks=60)
+        self.assertTrue(all(r["cgpa_gain"] >= 0 for r in rows))
+
+    def test_both_rule_gain_is_diluted(self):
+        latest = repeat_advice(self.book("latest"), 75)[0]["cgpa_gain"]
+        both = [r for r in repeat_advice(self.book("both"), 75)
+                if r["code"] == "MA101"][0]["cgpa_gain"]
+        self.assertLess(both, latest)
+
+    def test_advice_does_not_mutate_book_and_validates_marks(self):
+        book = self.book("latest")
+        repeat_advice(book, 75)
+        self.assertEqual(len(book.semesters), 1)
+        with self.assertRaises(ValueError):
+            repeat_advice(book, 140)
 
 
 if __name__ == "__main__":
