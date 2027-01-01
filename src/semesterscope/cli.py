@@ -56,6 +56,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scale", default="pk-standard-4.0")
     p.add_argument("--repeat-rule", default="latest",
                    choices=["latest", "better", "both"])
+    p.add_argument("--degree-credits", type=float,
+                   help="total credits your degree requires, e.g. 130")
+
+    p = sub.add_parser("settings", help="show or change book settings")
+    p.add_argument("book")
+    p.add_argument("--student")
+    p.add_argument("--university")
+    p.add_argument("--scale")
+    p.add_argument("--repeat-rule", choices=["latest", "better", "both"])
+    p.add_argument("--degree-credits", type=float)
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("progress", help="degree progress: earned vs required")
+    p.add_argument("book")
+    p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("add", help="add a course to a semester")
     p.add_argument("book")
@@ -128,7 +143,8 @@ def _run(args) -> int:
 
     if args.cmd == "init":
         book = GradeBook(student=args.student, university=args.university,
-                         scale_name=args.scale, repeat_rule=args.repeat_rule)
+                         scale_name=args.scale, repeat_rule=args.repeat_rule,
+                         degree_credits=args.degree_credits)
         _ = book.scale  # validate scale name now, not later
         save(book, args.book)
         print(f"created {args.book} (scale {args.scale}, "
@@ -136,6 +152,46 @@ def _run(args) -> int:
         return 0
 
     book = load(args.book)
+
+    if args.cmd == "settings":
+        changed = False
+        for attr, value in (("student", args.student),
+                            ("university", args.university),
+                            ("scale_name", args.scale),
+                            ("repeat_rule", args.repeat_rule),
+                            ("degree_credits", args.degree_credits)):
+            if value is not None:
+                setattr(book, attr, value)
+                changed = True
+        if book.degree_credits is not None and book.degree_credits <= 0:
+            raise ValueError("degree_credits must be positive")
+        _ = book.scale  # validate the (possibly new) scale before saving
+        if changed:
+            save(book, args.book)
+        data = {"student": book.student, "university": book.university,
+                "scale": book.scale_name, "repeat_rule": book.repeat_rule,
+                "degree_credits": book.degree_credits}
+        text = "\n".join(f"{k}: {v if v not in (None, '') else '-'}"
+                         for k, v in data.items())
+        _emit(data, args.json, text)
+        return 0
+
+    if args.cmd == "progress":
+        data = book.progress()
+        if data["degree_credits"]:
+            text = (f"Earned {data['earned_credits']:g} of "
+                    f"{data['degree_credits']:g} degree credits "
+                    f"({data['percent_complete']:.0f}%), "
+                    f"{data['remaining_credits']:g} remaining")
+        else:
+            text = (f"Earned {data['earned_credits']:g} credits; set your "
+                    f"degree total with: settings {args.book} "
+                    f"--degree-credits 130")
+        if data["failed_credits"]:
+            text += (f"\n{data['failed_credits']:g} counted credits are "
+                     f"failed (F) -- in the CGPA, but not earned")
+        _emit(data, args.json, text)
+        return 0
 
     if args.cmd == "add":
         course = Course(code=args.code, title=args.title,

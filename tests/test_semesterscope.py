@@ -263,5 +263,45 @@ class TestCli(unittest.TestCase):
             self.assertEqual(main(["show", os.path.join(tmp, "x.json")]), 2)
 
 
+class TestProgressAndSettings(unittest.TestCase):
+    def book(self):
+        return GradeBook(degree_credits=130, semesters=[
+            Semester("Semester 1", [Course("CS101", "Intro", 3, marks=82),
+                                    Course("MA101", "Calc", 3, marks=40)]),
+            Semester("Semester 2", [Course("CS102", "DS", 4, marks=88)])])
+
+    def test_failed_credits_not_earned(self):
+        p = self.book().progress()
+        self.assertEqual(p["earned_credits"], 7)      # 3 + 4, F earns 0
+        self.assertEqual(p["failed_credits"], 3)
+        self.assertEqual(p["remaining_credits"], 123)
+        self.assertAlmostEqual(p["percent_complete"], 7 / 130 * 100)
+
+    def test_progress_without_degree_total(self):
+        p = GradeBook(semesters=[Semester("S1", [
+            Course("CS101", "", 3, marks=90)])]).progress()
+        self.assertIsNone(p["remaining_credits"])
+        self.assertEqual(p["earned_credits"], 3)
+
+    def test_degree_credits_round_trip_and_validation(self):
+        book = GradeBook.from_dict(self.book().to_dict())
+        self.assertEqual(book.degree_credits, 130)
+        with self.assertRaises(ValueError):
+            GradeBook(degree_credits=0)
+
+    def test_settings_cli_updates_and_validates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "book.json")
+            self.assertEqual(main(["init", path, "--degree-credits",
+                                   "124"]), 0)
+            self.assertEqual(main(["settings", path, "--repeat-rule",
+                                   "better"]), 0)
+            self.assertEqual(main(["settings", path, "--scale", "nope"]), 2)
+            self.assertEqual(main(["progress", path]), 0)
+            saved = load(path)
+            self.assertEqual(saved.repeat_rule, "better")
+            self.assertEqual(saved.degree_credits, 124)
+
+
 if __name__ == "__main__":
     unittest.main()
