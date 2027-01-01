@@ -31,9 +31,21 @@ finish at 3.60? How many marks do I need in this final? Which course was
   touching your saved book
 - **Grade sensitivity**: which counted courses sit one band below a CGPA
   gain, and by how many marks
-- **Transcript-style report**, CSV import/export, `--json` on every
-  reporting command, atomic saves (a crash mid-write cannot corrupt
-  your grade book)
+- **Degree progress**: earned vs required credits — a counted F sits in
+  your CGPA but earns nothing toward the degree, and the report shows
+  that gap; change scale/repeat rule/degree total any time with
+  `settings`
+- **Repeat advisor**: which courses are worth repeating, ranked by CGPA
+  gain at the marks you expect — under your own repeat rule, including
+  the honest "repeating this can hurt you" case under `latest`
+- **Scale comparison**: the same transcript under every grading scale,
+  for transfer students checking what their marks are worth elsewhere
+- **Verify + backup**: an audit for data mistakes (duplicate codes,
+  marks/letter mismatches, dangling repeat links) and timestamped
+  backups that never overwrite each other
+- **Transcript-style report** (text and Markdown), CSV import/export,
+  `--json` on every reporting command, atomic saves (a crash mid-write
+  cannot corrupt your grade book)
 - **Fully offline**: no account, no upload, zero dependencies
 
 ## Install
@@ -66,7 +78,14 @@ semesterscope final book.json --secured 44 --done-weight 60 \
     --final-weight 40 --want A
 semesterscope what-if book.json --course CS201:3:88 --course MA201:3:B+
 semesterscope sensitivity book.json
+semesterscope settings book.json --degree-credits 130
+semesterscope progress book.json
+semesterscope repeat-advice book.json --assume-marks 75
+semesterscope compare-scales book.json
+semesterscope verify book.json
+semesterscope backup book.json
 semesterscope transcript book.json --out transcript.txt
+semesterscope export-md book.json --out transcript.md
 semesterscope export-csv book.json --out courses.csv
 semesterscope scales
 ```
@@ -112,7 +131,7 @@ No. Everything is one JSON file on your machine.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests   # 27 tests
+python3 -m unittest discover -s tests   # 40 tests
 ```
 
 ## License

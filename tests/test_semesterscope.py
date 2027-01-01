@@ -8,9 +8,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from semesterscope.cli import main
 from semesterscope.models import Course, GradeBook, Semester
-from semesterscope.planner import (grade_sensitivity, marks_needed_in_final,
-                                   plan_target, repeat_advice,
-                                   semesters_needed, what_if)
+from semesterscope.planner import (compare_scales, grade_sensitivity,
+                                   marks_needed_in_final, plan_target,
+                                   repeat_advice, semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
 from semesterscope.store import (backup_book, export_csv, import_csv, load,
                                  render_markdown, render_transcript, save,
@@ -378,6 +378,28 @@ class TestVerifyBackupMarkdown(unittest.TestCase):
         md = render_markdown(book)
         self.assertIn("| CS101 | Intro / CS | 3 | 82 | A- | yes |", md)
         self.assertIn("**CGPA: 3.70**", md)
+
+
+class TestCompareScales(unittest.TestCase):
+    def test_same_marks_different_cgpa_per_scale(self):
+        book = GradeBook(semesters=[Semester("S1", [
+            Course("CS101", "Intro", 3, marks=82),
+            Course("MA101", "Calc", 3, marks=72)])])
+        rows = {r["scale"]: r for r in compare_scales(book)}
+        self.assertTrue(rows["pk-standard-4.0"]["current"])
+        self.assertEqual(rows["pk-standard-4.0"]["delta"], 0)
+        # Stricter scale can only lower (or keep) the same marks:
+        self.assertLess(rows["pk-strict-4.0"]["cgpa"],
+                        rows["pk-standard-4.0"]["cgpa"])
+        self.assertLess(rows["pk-strict-4.0"]["delta"], 0)
+
+    def test_unresolvable_letter_reported_not_hidden(self):
+        # D+ exists on letter-4.0 but not on the pk scales.
+        book = GradeBook(scale_name="letter-4.0", semesters=[
+            Semester("S1", [Course("CS101", "Intro", 3, letter="D+")])])
+        rows = {r["scale"]: r for r in compare_scales(book)}
+        self.assertIsNotNone(rows["pk-standard-4.0"]["error"])
+        self.assertIsNone(rows["letter-4.0"]["error"])
 
 
 if __name__ == "__main__":

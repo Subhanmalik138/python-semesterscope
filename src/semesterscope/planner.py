@@ -158,6 +158,36 @@ def repeat_advice(book: GradeBook, assume_marks: float) -> list[dict]:
     return sorted(rows, key=lambda r: -r["cgpa_gain"])
 
 
+def compare_scales(book: GradeBook) -> list[dict]:
+    """The same transcript under every known scale.
+
+    For transfer students and anyone checking a result: the same
+    marks are worth different points at different universities, so
+    this shows the CGPA each scale would produce, with the delta
+    against the book's own scale.  A scale that cannot resolve a
+    letter-only course is reported with its error, not hidden."""
+    from .scales import BUILTIN_SCALES
+    names = list(BUILTIN_SCALES) + [n for n in book.custom_scales
+                                    if n not in BUILTIN_SCALES]
+    base = book.cgpa()
+    rows = []
+    for name in names:
+        clone = GradeBook.from_dict(book.to_dict())
+        clone.scale_name = name
+        try:
+            cgpa = clone.cgpa()
+            rows.append({"scale": name, "cgpa": cgpa,
+                         "delta": (None if cgpa is None or base is None
+                                   else cgpa - base),
+                         "current": name == book.scale_name,
+                         "error": None})
+        except ValueError as exc:
+            rows.append({"scale": name, "cgpa": None, "delta": None,
+                         "current": name == book.scale_name,
+                         "error": str(exc)})
+    return rows
+
+
 def grade_sensitivity(book: GradeBook) -> list[dict]:
     """Which counted courses drag the CGPA most: CGPA gain if that one
     course had been one band higher. Sorted biggest gain first."""

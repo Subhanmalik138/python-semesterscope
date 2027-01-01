@@ -19,8 +19,9 @@ import json
 import sys
 
 from .models import Course, GradeBook, Semester
-from .planner import (grade_sensitivity, marks_needed_in_final, plan_target,
-                      repeat_advice, what_if)
+from .planner import (compare_scales, grade_sensitivity,
+                      marks_needed_in_final, plan_target, repeat_advice,
+                      what_if)
 from .scales import BUILTIN_SCALES
 from .store import (backup_book, export_csv, import_csv, load,
                     render_markdown, render_transcript, save, verify_book)
@@ -142,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("import-csv")
     p.add_argument("book")
     p.add_argument("csv")
+
+    p = sub.add_parser("compare-scales",
+                       help="same transcript under every grading scale")
+    p.add_argument("book")
+    p.add_argument("--json", action="store_true")
 
     sub.add_parser("scales", help="list built-in grading scales")
 
@@ -348,6 +354,22 @@ def _run(args) -> int:
             print(f"wrote {args.out}")
         else:
             print(text, end="")
+        return 0
+
+    if args.cmd == "compare-scales":
+        rows = compare_scales(book)
+        lines = []
+        for r in rows:
+            mark = " (your scale)" if r["current"] else ""
+            if r["error"]:
+                lines.append(f"{r['scale']}{mark}: cannot compute -- "
+                             f"{r['error']}")
+            elif r["cgpa"] is None:
+                lines.append(f"{r['scale']}{mark}: no courses yet")
+            else:
+                lines.append(f"{r['scale']}{mark}: CGPA {r['cgpa']:.2f} "
+                             f"({r['delta']:+.2f} vs your scale)")
+        _emit(rows, args.json, "\n".join(lines))
         return 0
 
     if args.cmd == "import-csv":
