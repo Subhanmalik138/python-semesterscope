@@ -1,2 +1,3 @@
-# python-semesterscope
-SemesterScope: offline CGPA calculator and target planner for Pakistani university students — credit-weighted CGPA, per-university grade scales, repeat-course rules, final-exam marks estimator
+# SemesterScope
+
+Offline CGPA planner. Full docs land with the launch stage.
