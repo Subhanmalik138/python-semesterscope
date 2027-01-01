@@ -1,0 +1,148 @@
+"""Target planning, final-exam marks estimator and what-if analysis."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .models import Course, GradeBook, Semester
+from .scales import Scale
+
+
+@dataclass
+class TargetPlan:
+    current_cgpa: float | None
+    current_credits: float
+    target: float
+    remaining_credits: float
+    needed_gpa: float | None     # average GPA needed over remaining credits
+    feasible: bool
+    verdict: str
+
+
+def plan_target(book: GradeBook, target: float,
+                remaining_credits: float) -> TargetPlan:
+    """Average GPA needed across `remaining_credits` to finish at `target`."""
+    scale_max = book.scale.max_points
+    if not (0 < target <= scale_max):
+        raise ValueError(f"target must be within 0-{scale_max}")
+    if remaining_credits <= 0:
+        raise ValueError("remaining_credits must be positive")
+    qp, cr = book.totals()
+    current = qp / cr if cr else None
+    needed = (target * (cr + remaining_credits) - qp) / remaining_credits
+    if needed <= 0:
+        verdict = (f"already safe: even 0.0 over the next "
+                   f"{remaining_credits:g} credits keeps you at/above "
+                   f"{target:.2f}")
+        return TargetPlan(current, cr, target, remaining_credits,
+                          needed, True, verdict)
+    if needed > scale_max:
+        best = (qp + scale_max * remaining_credits) / (cr + remaining_credits)
+        verdict = (f"not reachable in {remaining_credits:g} credits: needs "
+                   f"{needed:.2f} average, above the {scale_max:.1f} scale; "
+                   f"best possible finish is {best:.2f}")
+        return TargetPlan(current, cr, target, remaining_credits,
+                          needed, False, verdict)
+    verdict = (f"average {needed:.2f} GPA over the next "
+               f"{remaining_credits:g} credits to finish at {target:.2f}")
+    return TargetPlan(current, cr, target, remaining_credits,
+                      needed, True, verdict)
+
+
+def semesters_needed(book: GradeBook, target: float,
+                     credits_per_semester: float,
+                     assumed_gpa: float) -> int | None:
+    """Whole semesters at `assumed_gpa` to reach `target`; None if never."""
+    if credits_per_semester <= 0 or assumed_gpa <= 0:
+        raise ValueError("credits_per_semester and assumed_gpa must be positive")
+    qp, cr = book.totals()
+    if cr and qp / cr >= target:
+        return 0
+    if assumed_gpa <= target:
+        return None  # average can approach but never cross the target
+    # (qp + n*c*g) / (cr + n*c) >= target  ->  n >= (target*cr-qp)/(c*(g-target))
+    import math
+    n = (target * cr - qp) / (credits_per_semester * (assumed_gpa - target))
+    return max(1, math.ceil(n - 1e-9))
+
+
+@dataclass
+class FinalEstimate:
+    current_percent: float       # marks secured so far, of total course marks
+    needed_in_final: float | None  # marks needed in the final, of final weight
+    final_weight: float
+    target_letter: str
+    reachable: bool
+    verdict: str
+
+
+def marks_needed_in_final(scale: Scale, secured: float, done_weight: float,
+                          final_weight: float,
+                          target_letter: str) -> FinalEstimate:
+    """'I have X of the 60 non-final marks -- what do I need in the final?'
+
+    secured: marks already earned (out of done_weight).
+    Weights are percentages of the course total and must sum to <= 100;
+    any remainder is treated as already lost.
+    """
+    if done_weight < 0 or final_weight <= 0:
+        raise ValueError("weights must be non-negative / positive")
+    if done_weight + final_weight > 100:
+        raise ValueError("done_weight + final_weight cannot exceed 100")
+    if not (0 <= secured <= done_weight):
+        raise ValueError("secured marks cannot exceed done_weight")
+    band = scale.from_letter(target_letter)
+    need_total = band.min_marks
+    needed = need_total - secured
+    if needed <= 0:
+        return FinalEstimate(secured, 0.0, final_weight, band.letter, True,
+                             f"{band.letter} already secured with "
+                             f"{secured:g} marks before the final")
+    if needed > final_weight:
+        best = scale.from_marks(secured + final_weight).letter
+        return FinalEstimate(secured, needed, final_weight, band.letter,
+                             False,
+                             f"{band.letter} unreachable: needs {needed:g} of "
+                             f"{final_weight:g} final marks; best possible "
+                             f"is {best}")
+    pct = needed / final_weight * 100
+    return FinalEstimate(secured, needed, final_weight, band.letter, True,
+                         f"need {needed:g} of {final_weight:g} in the final "
+                         f"({pct:.0f}% of the paper) for {band.letter}")
+
+
+def what_if(book: GradeBook, semester_name: str,
+            hypothetical: list[Course]) -> dict:
+    """CGPA if a planned semester lands with the given grades. Pure:
+    the book itself is not modified."""
+    clone = GradeBook.from_dict(book.to_dict())
+    clone.semesters.append(Semester(name=semester_name, courses=hypothetical))
+    scale = book.scale
+    sem = Semester(name=semester_name, courses=hypothetical)
+    return {"semester": semester_name,
+            "semester_gpa": sem.gpa(scale),
+            "cgpa_before": book.cgpa(),
+            "cgpa_after": clone.cgpa(),
+            "credits_after": clone.totals()[1]}
+
+
+def grade_sensitivity(book: GradeBook) -> list[dict]:
+    """Which counted courses drag the CGPA most: CGPA gain if that one
+    course had been one band higher. Sorted biggest gain first."""
+    scale = book.scale
+    base = book.cgpa()
+    if base is None:
+        return []
+    rows = []
+    for sem_name, course in book.counted_courses():
+        if course.marks is None:
+            continue
+        up = scale.next_band_up(course.marks)
+        if up is None:
+            continue
+        gain_qp = (up.points - course.points(scale)) * course.credits
+        qp, cr = book.totals()
+        rows.append({"semester": sem_name, "code": course.code,
+                     "marks": course.marks, "letter": course.resolved_letter(scale),
+                     "next_letter": up.letter, "marks_to_next": up.min_marks,
+                     "cgpa_gain": (qp + gain_qp) / cr - base})
+    return sorted(rows, key=lambda r: -r["cgpa_gain"])
