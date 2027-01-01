@@ -19,7 +19,8 @@ import json
 import sys
 
 from .models import Course, GradeBook, Semester
-from .planner import (cgpa_trend, compare_scales, grade_sensitivity,
+from .planner import (cgpa_trend, compare_scales, grade_distribution,
+                      grade_sensitivity,
                       marks_needed_in_final, plan_target, repeat_advice,
                       what_if)
 from .scales import BUILTIN_SCALES
@@ -151,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("trend",
                        help="cumulative CGPA after each semester")
+    p.add_argument("book")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("distribution",
+                       help="counted credits by letter grade")
     p.add_argument("book")
     p.add_argument("--json", action="store_true")
 
@@ -395,6 +401,24 @@ def _run(args) -> int:
                          f"({data['worst_semester']['semester_gpa']:.2f}); "
                          f"trend {data['direction']}")
         _emit(data, args.json, "\n".join(lines) or "no semesters yet")
+        return 0
+
+    if args.cmd == "distribution":
+        data = grade_distribution(book)
+        lines = [f"{r['letter']}: {r['courses']} course(s), "
+                 f"{r['credits']:g} credits "
+                 f"({r['credit_share'] * 100:.0f}% of counted)"
+                 for r in data["rows"]]
+        if data["weighted_average_marks"] is not None:
+            lines.append(f"Credit-weighted average marks: "
+                         f"{data['weighted_average_marks']:.1f} "
+                         f"(over {data['marks_credits']:g} credits "
+                         f"entered with marks)")
+        if data["letter_only_courses"]:
+            lines.append(f"{data['letter_only_courses']} counted "
+                         f"course(s) entered by letter only -- not in "
+                         f"the marks average")
+        _emit(data, args.json, "\n".join(lines) or "no counted courses yet")
         return 0
 
     if args.cmd == "import-csv":

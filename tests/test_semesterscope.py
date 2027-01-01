@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from semesterscope.cli import main
 from semesterscope.models import Course, GradeBook, Semester
 from semesterscope.planner import (cgpa_trend, compare_scales,
-                                   grade_sensitivity,
+                                   grade_distribution, grade_sensitivity,
                                    marks_needed_in_final, plan_target,
                                    repeat_advice, semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
@@ -435,6 +435,35 @@ class TestTrend(unittest.TestCase):
         self.assertEqual(data["rows"], [])
         self.assertIsNone(data["best_semester"])
         self.assertEqual(data["direction"], "flat")
+
+
+class TestDistribution(unittest.TestCase):
+    def test_credits_by_letter_and_weighted_marks(self):
+        data = grade_distribution(book_with())
+        rows = {r["letter"]: r for r in data["rows"]}
+        self.assertEqual(rows["A"]["credits"], 3)      # CS102, 88 marks
+        self.assertEqual(rows["B+"]["courses"], 1)     # letter-only MA102
+        self.assertAlmostEqual(sum(r["credit_share"] for r in data["rows"]),
+                               1.0)
+        # Weighted marks excludes the letter-only course:
+        # (82*3 + 71*3 + 64*2 + 88*3) / 11
+        self.assertAlmostEqual(data["weighted_average_marks"],
+                               (82 * 3 + 71 * 3 + 64 * 2 + 88 * 3) / 11)
+        self.assertEqual(data["letter_only_courses"], 1)
+
+    def test_replaced_repeat_not_counted(self):
+        book = GradeBook(semesters=[
+            Semester("S1", [Course("CS101", "Intro", 3, marks=40)]),
+            Semester("S2", [Course("CS101", "Intro", 3, marks=90,
+                                   repeat_of="CS101")])])
+        data = grade_distribution(book)
+        self.assertEqual([r["letter"] for r in data["rows"]], ["A"])
+        self.assertEqual(data["counted_credits"], 3)
+
+    def test_empty_book_distribution(self):
+        data = grade_distribution(GradeBook())
+        self.assertEqual(data["rows"], [])
+        self.assertIsNone(data["weighted_average_marks"])
 
 
 if __name__ == "__main__":

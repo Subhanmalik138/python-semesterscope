@@ -244,3 +244,42 @@ def cgpa_trend(book: GradeBook) -> dict:
         direction = "rising" if deltas[-1] > 0 else "falling"
     return {"rows": rows, "best_semester": best, "worst_semester": worst,
             "direction": direction, "current_cgpa": book.cgpa()}
+
+
+def grade_distribution(book: GradeBook) -> dict:
+    """Where the counted credits actually sit, by letter grade.
+
+    Counts only courses that count toward the CGPA (repeat rule
+    applied), so a replaced F does not inflate the F row.  The
+    credit-weighted average marks uses only courses entered with
+    marks; letter-only courses are reported separately instead of
+    being guessed into a marks figure."""
+    scale = book.scale
+    counted = book.counted_courses()
+    total_credits = sum(c.credits for _, c in counted)
+    by_letter: dict[str, dict] = {}
+    for _, course in counted:
+        letter = course.resolved_letter(scale)
+        row = by_letter.setdefault(letter, {"letter": letter, "courses": 0,
+                                            "credits": 0.0,
+                                            "points": course.points(scale)})
+        row["courses"] += 1
+        row["credits"] += course.credits
+    rows = []
+    for band in scale.bands:  # best band first, scale order
+        row = by_letter.get(band.letter)
+        if row:
+            row = dict(row)
+            row["credit_share"] = (row["credits"] / total_credits
+                                   if total_credits else 0.0)
+            rows.append(row)
+    with_marks = [c for _, c in counted if c.marks is not None]
+    marks_credits = sum(c.credits for c in with_marks)
+    weighted_marks = (sum(c.marks * c.credits for c in with_marks)
+                      / marks_credits if marks_credits else None)
+    return {"rows": rows, "counted_courses": len(counted),
+            "counted_credits": total_credits,
+            "weighted_average_marks": weighted_marks,
+            "marks_credits": marks_credits,
+            "letter_only_courses": len(counted) - len(with_marks),
+            "cgpa": book.cgpa()}
