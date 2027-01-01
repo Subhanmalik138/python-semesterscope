@@ -1,0 +1,267 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from semesterscope.cli import main
+from semesterscope.models import Course, GradeBook, Semester
+from semesterscope.planner import (grade_sensitivity, marks_needed_in_final,
+                                   plan_target, semesters_needed, what_if)
+from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
+from semesterscope.store import (export_csv, import_csv, load,
+                                 render_transcript, save)
+
+
+def book_with(rule="latest", scale="pk-standard-4.0"):
+    return GradeBook(student="Test", scale_name=scale, repeat_rule=rule,
+                     semesters=[
+                         Semester("Semester 1", [
+                             Course("CS101", "Intro", 3, marks=82),   # A- 3.7
+                             Course("MA101", "Calculus", 3, marks=71),  # B 3.0
+                             Course("PH101", "Physics", 2, marks=64),  # C+ 2.3
+                         ]),
+                         Semester("Semester 2", [
+                             Course("CS102", "OOP", 3, marks=88),     # A 4.0
+                             Course("MA102", "Linear Algebra", 3, letter="B+"),
+                         ]),
+                     ])
+
+
+class TestScales(unittest.TestCase):
+    def test_marks_to_band(self):
+        s = get_scale("pk-standard-4.0")
+        self.assertEqual(s.from_marks(85).letter, "A")
+        self.assertEqual(s.from_marks(84.9).letter, "A-")
+        self.assertEqual(s.from_marks(0).letter, "F")
+        self.assertEqual(s.from_marks(100).points, 4.0)
+
+    def test_same_marks_different_university(self):
+        # 72 marks: B (3.0) on standard, B- (2.7) on strict
+        self.assertEqual(get_scale("pk-standard-4.0").from_marks(72).points, 3.0)
+        self.assertEqual(get_scale("pk-strict-4.0").from_marks(72).points, 2.7)
+
+    def test_letter_lookup_and_errors(self):
+        s = get_scale("pk-standard-4.0")
+        self.assertEqual(s.from_letter("b+").points, 3.3)
+        with self.assertRaises(ValueError):
+            s.from_letter("E")
+        with self.assertRaises(ValueError):
+            s.from_marks(101)
+        with self.assertRaises(ValueError):
+            get_scale("nope")
+
+    def test_custom_scale_round_trip(self):
+        custom = Scale("mine", bands=[Band(80, "A", 4.0), Band(0, "F", 0.0)])
+        again = Scale.from_dict(custom.to_dict())
+        self.assertEqual(again.from_marks(85).letter, "A")
+        with self.assertRaises(ValueError):
+            Scale("bad", bands=[Band(80, "A", 4.0), Band(70, "A", 3.0)])
+
+
+class TestGpaMath(unittest.TestCase):
+    def test_semester_gpa_credit_weighted(self):
+        book = book_with()
+        # (3.7*3 + 3.0*3 + 2.3*2) / 8 = 24.7/8
+        self.assertAlmostEqual(book.semesters[0].gpa(book.scale), 24.7 / 8)
+
+    def test_cgpa_is_not_average_of_gpas(self):
+        book = book_with()
+        qp, cr = book.totals()
+        self.assertAlmostEqual(qp, 24.7 + 12.0 + 9.9)
+        self.assertEqual(cr, 14)
+        self.assertAlmostEqual(book.cgpa(), 46.6 / 14)
+        naive = (book.semesters[0].gpa(book.scale)
+                 + book.semesters[1].gpa(book.scale)) / 2
+        self.assertNotAlmostEqual(book.cgpa(), naive, places=3)
+
+    def test_empty_book(self):
+        book = GradeBook()
+        self.assertIsNone(book.cgpa())
+        self.assertIn("no courses", book.standing())
+
+    def test_course_validation(self):
+        with self.assertRaises(ValueError):
+            Course("X", "", 0, marks=50)
+        with self.assertRaises(ValueError):
+            Course("X", "", 3)
+        with self.assertRaises(ValueError):
+            GradeBook(repeat_rule="newest")
+
+
+class TestRepeatRules(unittest.TestCase):
+    def _book(self, rule):
+        return GradeBook(repeat_rule=rule, semesters=[
+            Semester("S1", [Course("CS101", "Intro", 3, marks=55),   # C- 1.7
+                            Course("MA101", "Calc", 3, marks=90)]),  # A 4.0
+            Semester("S3", [Course("CS101", "Intro (repeat)", 3, marks=78,
+                                   repeat_of="CS101")]),             # B+ 3.3
+        ])
+
+    def test_latest_counts_new_attempt_only(self):
+        book = self._book("latest")
+        self.assertAlmostEqual(book.cgpa(), (12.0 + 9.9) / 6)
+
+    def test_better_counts_higher_attempt(self):
+        book = self._book("better")
+        self.assertAlmostEqual(book.cgpa(), (12.0 + 9.9) / 6)
+        worse_repeat = GradeBook(repeat_rule="better", semesters=[
+            Semester("S1", [Course("CS101", "", 3, marks=90)]),
+            Semester("S2", [Course("CS101", "", 3, marks=55,
+                                   repeat_of="CS101")])])
+        self.assertAlmostEqual(worse_repeat.cgpa(), 4.0)
+
+    def test_both_counts_everything(self):
+        book = self._book("both")
+        self.assertAlmostEqual(book.cgpa(), (5.1 + 12.0 + 9.9) / 9)
+
+    def test_same_code_without_repeat_of_still_grouped(self):
+        book = GradeBook(repeat_rule="latest", semesters=[
+            Semester("S1", [Course("CS101", "", 3, marks=55)]),
+            Semester("S2", [Course("cs101", "", 3, marks=85)])])
+        self.assertAlmostEqual(book.cgpa(), 4.0)
+
+
+class TestPlanner(unittest.TestCase):
+    def test_target_feasible(self):
+        book = book_with()  # 46.6 QP / 14 cr = 3.329
+        plan = plan_target(book, 3.5, 14)
+        self.assertTrue(plan.feasible)
+        self.assertAlmostEqual(plan.needed_gpa, (3.5 * 28 - 46.6) / 14)
+
+    def test_target_unreachable(self):
+        plan = plan_target(book_with(), 3.9, 6)
+        self.assertFalse(plan.feasible)
+        self.assertIn("not reachable", plan.verdict)
+
+    def test_target_already_safe(self):
+        plan = plan_target(book_with(), 2.0, 6)
+        self.assertTrue(plan.feasible)
+        self.assertLessEqual(plan.needed_gpa, 0)
+
+    def test_target_validation(self):
+        with self.assertRaises(ValueError):
+            plan_target(book_with(), 4.5, 10)
+        with self.assertRaises(ValueError):
+            plan_target(book_with(), 3.5, 0)
+
+    def test_semesters_needed(self):
+        book = book_with()
+        self.assertEqual(semesters_needed(book, 3.3, 15, 3.8), 0)
+        self.assertIsNone(semesters_needed(book, 3.9, 15, 3.9))
+        n = semesters_needed(book, 3.5, 14, 4.0)
+        self.assertEqual(n, 1)  # one 4.0 semester of 14cr -> 3.66
+
+    def test_final_estimator(self):
+        scale = get_scale("pk-standard-4.0")
+        est = marks_needed_in_final(scale, secured=41, done_weight=60,
+                                    final_weight=40, target_letter="A")
+        # needs 85 - 41 = 44 of only 40 final marks: honestly unreachable
+        self.assertEqual(est.needed_in_final, 44)
+        self.assertFalse(est.reachable)
+        self.assertIn("unreachable", est.verdict)
+
+    def test_final_estimator_reachable_and_secured(self):
+        scale = get_scale("pk-standard-4.0")
+        est = marks_needed_in_final(scale, 50, 60, 40, "A")
+        self.assertTrue(est.reachable)
+        self.assertEqual(est.needed_in_final, 35)
+        done = marks_needed_in_final(scale, 58, 60, 40, "C")
+        self.assertEqual(done.needed_in_final, 0.0)
+        with self.assertRaises(ValueError):
+            marks_needed_in_final(scale, 70, 60, 40, "A")
+        with self.assertRaises(ValueError):
+            marks_needed_in_final(scale, 10, 70, 40, "A")
+
+    def test_what_if_does_not_mutate(self):
+        book = book_with()
+        before = book.cgpa()
+        result = what_if(book, "Semester 3",
+                         [Course("CS201", "", 3, marks=95),
+                          Course("MA201", "", 3, letter="A")])
+        self.assertAlmostEqual(result["semester_gpa"], 4.0)
+        self.assertGreater(result["cgpa_after"], before)
+        self.assertAlmostEqual(book.cgpa(), before)
+        self.assertEqual(len(book.semesters), 2)
+
+    def test_sensitivity_sorted(self):
+        rows = grade_sensitivity(book_with())
+        self.assertTrue(rows)
+        gains = [r["cgpa_gain"] for r in rows]
+        self.assertEqual(gains, sorted(gains, reverse=True))
+        # CS101 at 82 is 3 marks short of A
+        cs = [r for r in rows if r["code"] == "CS101"][0]
+        self.assertEqual(cs["next_letter"], "A")
+        self.assertEqual(cs["marks_to_next"], 85)
+
+
+class TestStore(unittest.TestCase):
+    def test_save_load_round_trip_atomic(self):
+        book = book_with()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sub", "book.json")
+            save(book, path)
+            loaded = load(path)
+            self.assertAlmostEqual(loaded.cgpa(), book.cgpa())
+            self.assertEqual(os.listdir(os.path.dirname(path)), ["book.json"])
+
+    def test_csv_round_trip(self):
+        book = book_with()
+        semesters = import_csv(export_csv(book))
+        clone = GradeBook(semesters=semesters)
+        self.assertAlmostEqual(clone.cgpa(), book.cgpa())
+
+    def test_csv_errors(self):
+        with self.assertRaises(ValueError):
+            import_csv("code,credits\nCS101,3\n")
+        with self.assertRaises(ValueError):
+            import_csv("semester,code,credits,marks\nS1,CS101,x,50\n")
+
+    def test_transcript_marks_uncounted_repeat(self):
+        book = GradeBook(repeat_rule="latest", semesters=[
+            Semester("S1", [Course("CS101", "Intro", 3, marks=55)]),
+            Semester("S2", [Course("CS101", "Intro", 3, marks=85,
+                                   repeat_of="CS101")])])
+        text = render_transcript(book)
+        self.assertIn("not counted", text)
+        self.assertIn("CGPA: 4.00", text)
+        self.assertIn("unofficial", text)
+
+
+class TestCli(unittest.TestCase):
+    def test_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = os.path.join(tmp, "book.json")
+            self.assertEqual(main(["init", book, "--student", "Ali"]), 0)
+            self.assertEqual(main(["add", book, "--semester", "Semester 1",
+                                   "--code", "CS101", "--title", "Intro",
+                                   "--credits", "3", "--marks", "82"]), 0)
+            self.assertEqual(main(["show", book]), 0)
+            self.assertEqual(main(["show", book, "--json"]), 0)
+            self.assertEqual(main(["target", book, "--target", "3.8",
+                                   "--remaining-credits", "30"]), 0)
+            self.assertEqual(main(["final", book, "--secured", "50",
+                                   "--done-weight", "60",
+                                   "--final-weight", "40",
+                                   "--want", "A"]), 0)
+            self.assertEqual(main(["what-if", book, "--course", "CS201:3:88",
+                                   "--course", "MA201:3:B+"]), 0)
+            self.assertEqual(main(["sensitivity", book]), 0)
+            self.assertEqual(main(["transcript", book]), 0)
+            self.assertEqual(main(["export-csv", book]), 0)
+            self.assertEqual(main(["scales"]), 0)
+            with open(book) as fh:
+                data = json.load(fh)
+            self.assertEqual(data["student"], "Ali")
+
+    def test_cli_errors_return_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = os.path.join(tmp, "book.json")
+            self.assertEqual(main(["init", book, "--scale", "nope"]), 2)
+            self.assertEqual(main(["show", os.path.join(tmp, "x.json")]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
