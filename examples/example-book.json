@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "student": "Example Student",
+  "university": "Example University",
+  "scale": "pk-standard-4.0",
+  "repeat_rule": "latest",
+  "custom_scales": {},
+  "semesters": [
+    {
+      "name": "Semester 1",
+      "courses": [
+        {
+          "code": "CS101",
+          "title": "Intro to Computing",
+          "credits": 3,
+          "marks": 82
+        },
+        {
+          "code": "MA101",
+          "title": "Calculus I",
+          "credits": 3,
+          "marks": 71
+        },
+        {
+          "code": "PH101",
+          "title": "Applied Physics",
+          "credits": 2,
+          "marks": 64
+        },
+        {
+          "code": "EN101",
+          "title": "English Composition",
+          "credits": 3,
+          "marks": 78
+        }
+      ]
+    },
+    {
+      "name": "Semester 2",
+      "courses": [
+        {
+          "code": "CS102",
+          "title": "OOP",
+          "credits": 3,
+          "marks": 88
+        },
+        {
+          "code": "MA102",
+          "title": "Linear Algebra",
+          "credits": 3,
+          "letter": "B+"
+        },
+        {
+          "code": "CS103",
+          "title": "Digital Logic",
+          "credits": 3,
+          "marks": 69
+        }
+      ]
+    },
+    {
+      "name": "Semester 3",
+      "courses": [
+        {
+          "code": "PH101",
+          "title": "Applied Physics (repeat)",
+          "credits": 2,
+          "marks": 80,
+          "repeat_of": "PH101"
+        },
+        {
+          "code": "CS201",
+          "title": "Data Structures",
+          "credits": 3,
+          "marks": 84
+        }
+      ]
+    }
+  ]
+}
