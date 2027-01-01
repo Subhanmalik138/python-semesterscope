@@ -22,7 +22,8 @@ from .models import Course, GradeBook, Semester
 from .planner import (grade_sensitivity, marks_needed_in_final, plan_target,
                       repeat_advice, what_if)
 from .scales import BUILTIN_SCALES
-from .store import export_csv, import_csv, load, render_transcript, save
+from .store import (backup_book, export_csv, import_csv, load,
+                    render_markdown, render_transcript, save, verify_book)
 
 
 def _emit(data, as_json: bool, text: str) -> None:
@@ -120,6 +121,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("transcript", help="printable transcript-style report")
+    p.add_argument("book")
+    p.add_argument("--out")
+
+    p = sub.add_parser("verify", help="audit the book for data mistakes")
+    p.add_argument("book")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("backup", help="timestamped copy of the book file")
+    p.add_argument("book")
+
+    p = sub.add_parser("export-md", help="Markdown transcript export")
     p.add_argument("book")
     p.add_argument("--out")
 
@@ -299,6 +311,27 @@ def _run(args) -> int:
 
     if args.cmd == "transcript":
         text = render_transcript(book)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            print(f"wrote {args.out}")
+        else:
+            print(text, end="")
+        return 0
+
+    if args.cmd == "verify":
+        issues = verify_book(book)
+        text = "\n".join(f"{i['level']}: {i['message']}" for i in issues) \
+            or "clean: no issues found"
+        _emit(issues, args.json, text)
+        return 1 if any(i["level"] == "error" for i in issues) else 0
+
+    if args.cmd == "backup":
+        print(f"backup written to {backup_book(args.book)}")
+        return 0
+
+    if args.cmd == "export-md":
+        text = render_markdown(book)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(text)

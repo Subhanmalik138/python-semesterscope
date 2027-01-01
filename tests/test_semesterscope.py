@@ -12,8 +12,9 @@ from semesterscope.planner import (grade_sensitivity, marks_needed_in_final,
                                    plan_target, repeat_advice,
                                    semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
-from semesterscope.store import (export_csv, import_csv, load,
-                                 render_transcript, save)
+from semesterscope.store import (backup_book, export_csv, import_csv, load,
+                                 render_markdown, render_transcript, save,
+                                 verify_book)
 
 
 def book_with(rule="latest", scale="pk-standard-4.0"):
@@ -333,6 +334,50 @@ class TestRepeatAdvice(unittest.TestCase):
         self.assertEqual(len(book.semesters), 1)
         with self.assertRaises(ValueError):
             repeat_advice(book, 140)
+
+
+class TestVerifyBackupMarkdown(unittest.TestCase):
+    def test_verify_catches_student_data_mistakes(self):
+        book = GradeBook(semesters=[
+            Semester("Semester 1", [
+                Course("CS101", "Intro", 3, marks=82, letter="C"),
+                Course("CS101", "Intro again", 3, marks=90),
+                Course("MA101", "Calc", 30, letter="Z")]),
+            Semester("Semester 2", [
+                Course("PH101", "Physics", 3, marks=70,
+                       repeat_of="PH100")]),
+            Semester("Semester 3", [])])
+        issues = verify_book(book)
+        levels = [i["level"] for i in issues]
+        self.assertIn("error", levels)      # duplicate + unknown letter
+        text = " ".join(i["message"] for i in issues)
+        self.assertIn("appears twice", text)
+        self.assertIn("marks win", text)    # 82 = A-, letter says C
+        self.assertIn("unusually high", text)
+        self.assertIn("not found", text)    # repeat_of PH100 missing
+        self.assertIn("empty semester", text)
+
+    def test_verify_clean_book_and_cli_exit_codes(self):
+        book = GradeBook(semesters=[Semester("S1", [
+            Course("CS101", "Intro", 3, marks=82)])])
+        self.assertEqual(verify_book(book), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "book.json")
+            save(book, path)
+            self.assertEqual(main(["verify", path]), 0)
+            self.assertEqual(main(["backup", path]), 0)
+            self.assertEqual(main(["export-md", path]), 0)
+            backups = [f for f in os.listdir(tmp) if ".bak-" in f]
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(load(os.path.join(tmp, backups[0])).cgpa(),
+                             book.cgpa())
+
+    def test_markdown_export_has_tables_and_cgpa(self):
+        book = GradeBook(student="Ali", semesters=[Semester("S1", [
+            Course("CS101", "Intro | CS", 3, marks=82)])])
+        md = render_markdown(book)
+        self.assertIn("| CS101 | Intro / CS | 3 | 82 | A- | yes |", md)
+        self.assertIn("**CGPA: 3.70**", md)
 
 
 if __name__ == "__main__":

@@ -81,6 +81,118 @@ def import_csv(text: str) -> list[Semester]:
     return [semesters[n] for n in order]
 
 
+def verify_book(book: GradeBook) -> list[dict]:
+    """Audit a grade book for data mistakes students actually make:
+    duplicate codes in one semester, marks/letter mismatches, repeat
+    links pointing nowhere, letters the scale does not know.  Returns
+    issues as {level: error|warning|info, message}; empty = clean."""
+    issues: list[dict] = []
+
+    def add(level, message):
+        issues.append({"level": level, "message": message})
+
+    scale = book.scale
+    seen_codes: set[str] = set()
+    total_courses = 0
+    for sem in book.semesters:
+        if not sem.courses:
+            add("warning", f"{sem.name}: empty semester")
+        in_semester: set[str] = set()
+        for c in sem.courses:
+            total_courses += 1
+            if c.code in in_semester:
+                add("error", f"{sem.name}: {c.code} appears twice in the "
+                             f"same semester")
+            in_semester.add(c.code)
+            if c.marks is not None and not (0 <= c.marks <= 100):
+                add("error", f"{sem.name} {c.code}: marks {c.marks:g} "
+                             f"outside 0-100")
+            if c.letter:
+                try:
+                    letter_band = scale.from_letter(c.letter)
+                except ValueError:
+                    add("error", f"{sem.name} {c.code}: letter {c.letter!r} "
+                                 f"not in scale {book.scale_name!r}")
+                    letter_band = None
+                if (letter_band and c.marks is not None
+                        and 0 <= c.marks <= 100
+                        and scale.from_marks(c.marks).letter
+                        != letter_band.letter):
+                    add("warning",
+                        f"{sem.name} {c.code}: marks {c.marks:g} = "
+                        f"{scale.from_marks(c.marks).letter} on this scale, "
+                        f"but letter says {letter_band.letter} "
+                        f"(marks win)")
+            if c.credits > 6:
+                add("warning", f"{sem.name} {c.code}: {c.credits:g} credits "
+                               f"is unusually high -- typo?")
+            if c.repeat_of and c.repeat_of not in seen_codes:
+                add("warning", f"{sem.name} {c.code}: repeat_of "
+                               f"{c.repeat_of} not found in earlier "
+                               f"semesters")
+            elif c.code in seen_codes and not c.repeat_of:
+                add("info", f"{sem.name} {c.code}: same code as an earlier "
+                            f"semester -- treated as a repeat by the "
+                            f"{book.repeat_rule!r} rule")
+            seen_codes.add(c.code)
+    if total_courses == 0:
+        add("warning", "no courses yet")
+    if book.degree_credits:
+        earned = book.progress()["earned_credits"]
+        if earned > book.degree_credits:
+            add("warning", f"earned {earned:g} credits exceeds the degree "
+                           f"total {book.degree_credits:g}")
+    return issues
+
+
+def backup_book(path: str) -> str:
+    """Timestamped copy next to the book; never overwrites a backup."""
+    import datetime
+    import shutil
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base, ext = os.path.splitext(path)
+    dest = f"{base}.bak-{stamp}{ext or '.json'}"
+    counter = 1
+    while os.path.exists(dest):
+        counter += 1
+        dest = f"{base}.bak-{stamp}-{counter}{ext or '.json'}"
+    shutil.copyfile(path, dest)
+    return dest
+
+
+def render_markdown(book: GradeBook) -> str:
+    """Shareable Markdown transcript (paste into notes/GitHub/WhatsApp
+    docs).  Same numbers as the text transcript, estimate labelled."""
+    scale = book.scale
+    counted = {id(c) for _, c in book.counted_courses()}
+    lines = ["# SemesterScope transcript (unofficial estimate)", "",
+             f"- **Student:** {book.student or '-'}",
+             f"- **University:** {book.university or '-'}",
+             f"- **Scale:** {book.scale_name} · "
+             f"**Repeat rule:** {book.repeat_rule}", ""]
+    for sem in book.semesters:
+        lines += [f"## {sem.name}", "",
+                  "| Code | Title | Credits | Marks | Grade | Counted |",
+                  "|---|---|---:|---:|---|---|"]
+        for c in sem.courses:
+            mark = "-" if c.marks is None else f"{c.marks:g}"
+            lines.append(
+                f"| {c.code} | {c.title.replace('|', '/')} | "
+                f"{c.credits:g} | {mark} | {c.resolved_letter(scale)} | "
+                f"{'yes' if id(c) in counted else 'no (repeat rule)'} |")
+        gpa = sem.gpa(scale)
+        lines += ["", f"Semester GPA: "
+                      f"{'-' if gpa is None else f'{gpa:.2f}'}", ""]
+    qp, cr = book.totals()
+    cgpa = book.cgpa()
+    lines += [f"**CGPA: {'-' if cgpa is None else f'{cgpa:.2f}'}** "
+              f"(quality points {qp:.2f} / counted credits {cr:g})",
+              f"Standing: {book.standing()}", "",
+              "_Estimate only -- your university's official result is "
+              "the authority._", ""]
+    return "\n".join(lines)
+
+
 def render_transcript(book: GradeBook) -> str:
     scale = book.scale
     lines = ["SemesterScope transcript (unofficial estimate)",
