@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from semesterscope.cli import main
 from semesterscope.models import Course, GradeBook, Semester
-from semesterscope.planner import (compare_scales, grade_sensitivity,
+from semesterscope.planner import (cgpa_trend, compare_scales,
+                                   grade_sensitivity,
                                    marks_needed_in_final, plan_target,
                                    repeat_advice, semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
@@ -400,6 +401,40 @@ class TestCompareScales(unittest.TestCase):
         rows = {r["scale"]: r for r in compare_scales(book)}
         self.assertIsNotNone(rows["pk-standard-4.0"]["error"])
         self.assertIsNone(rows["letter-4.0"]["error"])
+
+
+class TestTrend(unittest.TestCase):
+    def test_cumulative_cgpa_and_direction(self):
+        data = cgpa_trend(book_with())
+        self.assertEqual(len(data["rows"]), 2)
+        first, second = data["rows"]
+        self.assertIsNone(first["cgpa_delta"])
+        self.assertAlmostEqual(second["cumulative_cgpa"],
+                               book_with().cgpa())
+        self.assertAlmostEqual(
+            second["cgpa_delta"],
+            second["cumulative_cgpa"] - first["cumulative_cgpa"])
+        self.assertEqual(data["best_semester"]["semester"], "Semester 2")
+        self.assertEqual(data["worst_semester"]["semester"], "Semester 1")
+        self.assertEqual(data["direction"], "rising")
+
+    def test_repeat_does_not_rewrite_history(self):
+        # F in S1, repeated with an A in S2 under 'latest': the S1
+        # cumulative point still shows the F as it stood then.
+        book = GradeBook(semesters=[
+            Semester("S1", [Course("CS101", "Intro", 3, marks=40)]),
+            Semester("S2", [Course("CS101", "Intro", 3, marks=90,
+                                   repeat_of="CS101")])])
+        data = cgpa_trend(book)
+        self.assertEqual(data["rows"][0]["cumulative_cgpa"], 0.0)
+        self.assertEqual(data["rows"][1]["cumulative_cgpa"], 4.0)
+        self.assertEqual(data["rows"][1]["counted_credits"], 3)
+
+    def test_empty_book_trend(self):
+        data = cgpa_trend(GradeBook())
+        self.assertEqual(data["rows"], [])
+        self.assertIsNone(data["best_semester"])
+        self.assertEqual(data["direction"], "flat")
 
 
 if __name__ == "__main__":

@@ -209,3 +209,38 @@ def grade_sensitivity(book: GradeBook) -> list[dict]:
                      "next_letter": up.letter, "marks_to_next": up.min_marks,
                      "cgpa_gain": (qp + gain_qp) / cr - base})
     return sorted(rows, key=lambda r: -r["cgpa_gain"])
+
+
+def cgpa_trend(book: GradeBook) -> dict:
+    """Cumulative CGPA after each semester, in book order.
+
+    Each point is computed from a sub-book holding only the semesters
+    up to that one, so a repeat in a later semester does not rewrite
+    history: the trend shows the CGPA as it stood at the time, under
+    the book's own repeat rule.  Also reports the best/worst semester
+    GPA and whether the last move was up, down or flat."""
+    scale = book.scale
+    rows = []
+    previous = None
+    for i, sem in enumerate(book.semesters):
+        upto = GradeBook.from_dict(book.to_dict())
+        upto.semesters = upto.semesters[:i + 1]
+        cgpa = upto.cgpa()
+        rows.append({"semester": sem.name, "semester_gpa": sem.gpa(scale),
+                     "credits": sem.totals(scale)[1],
+                     "cumulative_cgpa": cgpa,
+                     "counted_credits": upto.totals()[1],
+                     "cgpa_delta": (None if cgpa is None or previous is None
+                                    else cgpa - previous)})
+        if cgpa is not None:
+            previous = cgpa
+    graded = [r for r in rows if r["semester_gpa"] is not None]
+    best = max(graded, key=lambda r: r["semester_gpa"], default=None)
+    worst = min(graded, key=lambda r: r["semester_gpa"], default=None)
+    deltas = [r["cgpa_delta"] for r in rows if r["cgpa_delta"] is not None]
+    if not deltas or abs(deltas[-1]) < 0.005:
+        direction = "flat"
+    else:
+        direction = "rising" if deltas[-1] > 0 else "falling"
+    return {"rows": rows, "best_semester": best, "worst_semester": worst,
+            "direction": direction, "current_cgpa": book.cgpa()}

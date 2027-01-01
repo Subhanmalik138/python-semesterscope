@@ -19,7 +19,7 @@ import json
 import sys
 
 from .models import Course, GradeBook, Semester
-from .planner import (compare_scales, grade_sensitivity,
+from .planner import (cgpa_trend, compare_scales, grade_sensitivity,
                       marks_needed_in_final, plan_target, repeat_advice,
                       what_if)
 from .scales import BUILTIN_SCALES
@@ -146,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("compare-scales",
                        help="same transcript under every grading scale")
+    p.add_argument("book")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("trend",
+                       help="cumulative CGPA after each semester")
     p.add_argument("book")
     p.add_argument("--json", action="store_true")
 
@@ -370,6 +375,26 @@ def _run(args) -> int:
                 lines.append(f"{r['scale']}{mark}: CGPA {r['cgpa']:.2f} "
                              f"({r['delta']:+.2f} vs your scale)")
         _emit(rows, args.json, "\n".join(lines))
+        return 0
+
+    if args.cmd == "trend":
+        data = cgpa_trend(book)
+        fmt = lambda v: "-" if v is None else f"{v:.2f}"
+        lines = []
+        for r in data["rows"]:
+            delta = ("" if r["cgpa_delta"] is None
+                     else f" ({r['cgpa_delta']:+.2f})")
+            lines.append(f"{r['semester']}: GPA {fmt(r['semester_gpa'])}, "
+                         f"cumulative CGPA {fmt(r['cumulative_cgpa'])}"
+                         f"{delta} over {r['counted_credits']:g} "
+                         f"counted credits")
+        if data["best_semester"]:
+            lines.append(f"Best semester: {data['best_semester']['semester']} "
+                         f"({data['best_semester']['semester_gpa']:.2f}); "
+                         f"weakest: {data['worst_semester']['semester']} "
+                         f"({data['worst_semester']['semester_gpa']:.2f}); "
+                         f"trend {data['direction']}")
+        _emit(data, args.json, "\n".join(lines) or "no semesters yet")
         return 0
 
     if args.cmd == "import-csv":
