@@ -10,7 +10,8 @@ from semesterscope.cli import main
 from semesterscope.models import Course, GradeBook, Semester
 from semesterscope.planner import (cgpa_trend, compare_scales,
                                    grade_distribution, grade_sensitivity,
-                                   marks_needed_in_final, plan_target,
+                                   honors_check, marks_needed_in_final,
+                                   plan_target,
                                    repeat_advice, semesters_needed, what_if)
 from semesterscope.scales import BUILTIN_SCALES, Scale, Band, get_scale
 from semesterscope.store import (backup_book, export_csv, import_csv, load,
@@ -464,6 +465,33 @@ class TestDistribution(unittest.TestCase):
         data = grade_distribution(GradeBook())
         self.assertEqual(data["rows"], [])
         self.assertIsNone(data["weighted_average_marks"])
+
+
+class TestHonors(unittest.TestCase):
+    def test_deans_list_needs_gpa_credits_and_no_f(self):
+        strong = [Course(f"CS10{i}", "x", 3, marks=88) for i in range(4)]
+        book = GradeBook(semesters=[
+            Semester("Full load", strong),                      # A = 4.0
+            Semester("Light load", strong[:2]),                 # 6 credits
+            Semester("With F", strong[:3] + [
+                Course("MA101", "x", 3, marks=30)]),            # GPA 3.0
+        ])
+        data = honors_check(book)
+        self.assertEqual(data["deans_list_semesters"], ["Full load"])
+        by_name = {s["semester"]: s for s in data["semesters"]}
+        self.assertTrue(by_name["Light load"]["below_min_credits"])
+        self.assertTrue(by_name["With F"]["has_f"])
+        self.assertFalse(by_name["With F"]["deans_list"])
+
+    def test_thresholds_are_parameters_and_validated(self):
+        data = honors_check(book_with(), deans_list_gpa=3.0,
+                            min_semester_credits=0, distinction_cgpa=3.0)
+        self.assertIn("Semester 2", data["deans_list_semesters"])
+        self.assertTrue(data["distinction_now"])
+        with self.assertRaises(ValueError):
+            honors_check(book_with(), deans_list_gpa=4.5)
+        with self.assertRaises(ValueError):
+            honors_check(book_with(), min_semester_credits=-1)
 
 
 if __name__ == "__main__":

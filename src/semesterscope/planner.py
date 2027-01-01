@@ -283,3 +283,45 @@ def grade_distribution(book: GradeBook) -> dict:
             "marks_credits": marks_credits,
             "letter_only_courses": len(counted) - len(with_marks),
             "cgpa": book.cgpa()}
+
+
+def honors_check(book: GradeBook, deans_list_gpa: float = 3.5,
+                 min_semester_credits: float = 12,
+                 distinction_cgpa: float = 3.7) -> dict:
+    """Dean's-list semesters and distinction standing, honestly labelled.
+
+    Thresholds differ by university (and some require a minimum load
+    and no F), so they are parameters with common defaults -- the
+    report always restates the lines it used, and a semester below
+    the credit minimum is flagged rather than silently counted."""
+    scale_max = book.scale.max_points
+    for name, value in (("deans_list_gpa", deans_list_gpa),
+                        ("distinction_cgpa", distinction_cgpa)):
+        if not (0 < value <= scale_max):
+            raise ValueError(f"{name} must be within 0-{scale_max}")
+    if min_semester_credits < 0:
+        raise ValueError("min_semester_credits cannot be negative")
+    scale = book.scale
+    semesters = []
+    for sem in book.semesters:
+        gpa, credits = sem.gpa(scale), sem.totals(scale)[1]
+        has_f = any(c.points(scale) == 0 for c in sem.courses)
+        semesters.append({
+            "semester": sem.name, "gpa": gpa, "credits": credits,
+            "has_f": has_f,
+            "deans_list": bool(gpa is not None
+                               and gpa >= deans_list_gpa
+                               and credits >= min_semester_credits
+                               and not has_f),
+            "below_min_credits": credits < min_semester_credits})
+    cgpa = book.cgpa()
+    return {"deans_list_gpa": deans_list_gpa,
+            "min_semester_credits": min_semester_credits,
+            "distinction_cgpa": distinction_cgpa,
+            "semesters": semesters,
+            "deans_list_semesters": [s["semester"] for s in semesters
+                                     if s["deans_list"]],
+            "cgpa": cgpa,
+            "distinction_now": bool(cgpa is not None
+                                    and cgpa >= distinction_cgpa),
+            "standing": book.standing()}

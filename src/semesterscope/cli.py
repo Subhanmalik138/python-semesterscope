@@ -21,8 +21,8 @@ import sys
 from .models import Course, GradeBook, Semester
 from .planner import (cgpa_trend, compare_scales, grade_distribution,
                       grade_sensitivity,
-                      marks_needed_in_final, plan_target, repeat_advice,
-                      what_if)
+                      honors_check, marks_needed_in_final, plan_target,
+                      repeat_advice, what_if)
 from .scales import BUILTIN_SCALES
 from .store import (backup_book, export_csv, import_csv, load,
                     render_markdown, render_transcript, save, verify_book)
@@ -158,6 +158,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("distribution",
                        help="counted credits by letter grade")
     p.add_argument("book")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("honors",
+                       help="dean's-list semesters + distinction check")
+    p.add_argument("book")
+    p.add_argument("--deans-list-gpa", type=float, default=3.5)
+    p.add_argument("--min-semester-credits", type=float, default=12)
+    p.add_argument("--distinction-cgpa", type=float, default=3.7)
     p.add_argument("--json", action="store_true")
 
     sub.add_parser("scales", help="list built-in grading scales")
@@ -419,6 +427,31 @@ def _run(args) -> int:
                          f"course(s) entered by letter only -- not in "
                          f"the marks average")
         _emit(data, args.json, "\n".join(lines) or "no counted courses yet")
+        return 0
+
+    if args.cmd == "honors":
+        data = honors_check(book, args.deans_list_gpa,
+                            args.min_semester_credits,
+                            args.distinction_cgpa)
+        lines = [f"Lines used: dean's list GPA >= "
+                 f"{data['deans_list_gpa']:g} on >= "
+                 f"{data['min_semester_credits']:g} credits with no F; "
+                 f"distinction CGPA >= {data['distinction_cgpa']:g} "
+                 f"(check your handbook -- these vary)"]
+        for s in data["semesters"]:
+            flag = " -- dean's list" if s["deans_list"] else ""
+            if s["below_min_credits"] and not s["deans_list"]:
+                flag += " (below credit minimum)"
+            if s["has_f"]:
+                flag += " (has an F)"
+            gpa = "-" if s["gpa"] is None else f"{s['gpa']:.2f}"
+            lines.append(f"{s['semester']}: GPA {gpa} on "
+                         f"{s['credits']:g} credits{flag}")
+        cgpa = "-" if data["cgpa"] is None else f"{data['cgpa']:.2f}"
+        lines.append(f"CGPA {cgpa}: distinction "
+                     f"{'yes' if data['distinction_now'] else 'not yet'}; "
+                     f"standing: {data['standing']}")
+        _emit(data, args.json, "\n".join(lines))
         return 0
 
     if args.cmd == "import-csv":
