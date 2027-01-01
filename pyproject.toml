@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "semesterscope"
-version = "1.1.0"
+version = "1.2.0"
 description = "Offline CGPA planner for Pakistani university students: credit-weighted CGPA, per-university grade scales, repeat-course rules, target planning and a final-exam marks estimator."
 readme = "README.md"
 requires-python = ">=3.10"

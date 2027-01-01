@@ -43,6 +43,16 @@ finish at 3.60? How many marks do I need in this final? Which course was
 - **Verify + backup**: an audit for data mistakes (duplicate codes,
   marks/letter mismatches, dangling repeat links) and timestamped
   backups that never overwrite each other
+- **CGPA trend**: cumulative CGPA after each semester as it stood at
+  the time (a later repeat does not rewrite history), best/weakest
+  semester, rising/falling direction
+- **Grade distribution**: counted credits by letter grade and the
+  credit-weighted average marks (letter-only courses reported
+  separately, never guessed into a marks figure)
+- **Honors check**: dean's-list semesters and distinction standing
+  with your university's own thresholds (`--deans-list-gpa`,
+  `--min-semester-credits`, `--distinction-cgpa`) — the lines used
+  are always restated, because they vary
 - **Transcript-style report** (text and Markdown), CSV import/export,
   `--json` on every reporting command, atomic saves (a crash mid-write
   cannot corrupt your grade book)
@@ -82,6 +92,9 @@ semesterscope settings book.json --degree-credits 130
 semesterscope progress book.json
 semesterscope repeat-advice book.json --assume-marks 75
 semesterscope compare-scales book.json
+semesterscope trend book.json
+semesterscope distribution book.json
+semesterscope honors book.json --deans-list-gpa 3.5 --min-semester-credits 12
 semesterscope verify book.json
 semesterscope backup book.json
 semesterscope transcript book.json --out transcript.txt
@@ -113,6 +126,11 @@ summed first, then divided by total counted credits.
 Yes — `--letter B+`. Marks are preferred where you have them, because
 the sensitivity report needs them.
 
+**My university's dean's-list line is different. Can I change it?**
+Yes — `honors --deans-list-gpa 3.3 --min-semester-credits 9
+--distinction-cgpa 3.5`. The defaults (3.5 / 12 credits / 3.7) are
+common patterns, not official rules.
+
 **Is my data uploaded anywhere?**
 No. Everything is one JSON file on your machine.
 
@@ -123,15 +141,16 @@ No. Everything is one JSON file on your machine.
   official result from your university is the authority.
 - The final-exam estimator assumes your secured marks and weights are
   exact and that no grace marks, scaling, or relative grading apply.
-- Standing labels (probation / dean's-list range) use common 2.0 / 3.5
-  lines; your institution may differ.
+- Standing and honors labels use common 2.0 / 3.5 / 3.7 lines by
+  default; pass your institution's thresholds to `honors` if they
+  differ.
 - No portal scraping or LMS integration — you enter courses yourself
   (CSV import helps if you keep a spreadsheet).
 
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests   # 40 tests
+python3 -m unittest discover -s tests   # 48 tests
 ```
 
 ## License
